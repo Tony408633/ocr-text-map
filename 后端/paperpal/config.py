@@ -10,6 +10,7 @@ PROJECT_ROOT = PACKAGE_DIR.parent          # 后端/
 PROJECT_HOME = PROJECT_ROOT.parent         # 项目根目录（包含 前端/ 与 后端/）
 OCR_ROOT = PROJECT_ROOT / "ocr-text-map-main"
 APP_DIR = PROJECT_HOME / "前端"
+V2_DIR = PROJECT_HOME / "修改版"
 READER_DIR = OCR_ROOT / "reader"
 OCR_STATIC_DIR = OCR_ROOT / "mobile_ocr" / "static"
 

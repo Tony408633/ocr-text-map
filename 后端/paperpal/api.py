@@ -20,7 +20,7 @@ from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import RedirectResponse, FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
@@ -906,6 +906,17 @@ def create_app(
             StaticFiles(directory=config.APP_DIR, html=False),
             name="app-assets",
         )
+    # 简化版（只有两个界面）：单独挂载，不影响原版
+    if config.V2_DIR.is_dir():
+        app.mount(
+            "/v2",
+            StaticFiles(directory=config.V2_DIR, html=True),
+            name="v2",
+        )
+
+        @app.get("/v2", include_in_schema=False)
+        def _v2_redirect() -> RedirectResponse:
+            return RedirectResponse(url="/v2/", status_code=307)
     if config.OCR_STATIC_DIR.is_dir():
         app.mount(
             "/static",
