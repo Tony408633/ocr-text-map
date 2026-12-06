@@ -70,7 +70,16 @@ def main() -> None:
         source = OUT_DIR / name
         if source.is_file():
             shutil.copyfile(source, PAGES_DIR / name)
+    redirect_dir = ROOT / "docs" / "m"
+    redirect_dir.mkdir(parents=True, exist_ok=True)
+    (redirect_dir / "index.html").write_text(
+        "<!doctype html><meta charset=utf-8><title>纸伴 · 简化版</title>"
+        "<meta http-equiv=refresh content='0;url=../v2/'>"
+        "<a href='../v2/'>打开纸伴简化版</a>",
+        encoding="utf-8",
+    )
     print(f"docs/v2/index.html  {len(html) / 1024:.0f} KB")
+    print("docs/m/index.html  -> ../v2/")
 
 
 if __name__ == "__main__":
