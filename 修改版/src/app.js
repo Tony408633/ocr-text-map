@@ -1128,9 +1128,10 @@ async function loadHandsModel() {
 
 /** 用当前页的 OCR 行坐标生成 gesture-engine 需要的文字地图。 */
 function buildGestureMap() {
-  const raw = Array.isArray(pageLines) && pageLines.length
+  const source = Array.isArray(pageLines) && pageLines.length
     ? pageLines
     : lines.map((line, index) => ({ id: `l${index + 1}`, text: line.text, bbox: [] }));
+  const raw = source.filter((line) => String(line.text || "").trim());
   if (!raw.length) return null;
 
   const boxes = raw.map((line) => (Array.isArray(line.bbox) ? line.bbox.map(Number) : null));
@@ -1690,6 +1691,13 @@ async function init() {
     get engine() { return gesture.engine; },
     buildGestureMap,
   };
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && gesture.on) {
+      stopGesture(true);
+      setStatus("页面切到后台，手势已关闭。", { speak: false });
+    }
+  });
 
   if (location.hash === "#/all") showScreen("all");
   else showScreen("read");
