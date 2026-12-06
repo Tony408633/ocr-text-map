@@ -167,9 +167,15 @@ function renderLine() {
 
 function updatePrimary() {
   const button = $("#primaryBtn");
-  if (!button) return;
-  button.textContent = autoOn ? "停止自动朗读" : "开始自动朗读";
-  button.setAttribute("aria-pressed", String(autoOn));
+  if (button) {
+    button.textContent = autoOn ? "停止自动朗读" : "开始自动朗读";
+    button.setAttribute("aria-pressed", String(autoOn));
+  }
+  const toggle = $("#toggleBtn");
+  if (toggle) {
+    toggle.textContent = speaking ? "暂停" : "朗读";
+    toggle.setAttribute("aria-pressed", String(speaking));
+  }
 }
 
 async function loadPage(targetBookId, number, index = 0, { speak = false } = {}) {
@@ -209,6 +215,7 @@ async function startReading() {
   const token = ++playToken;
   speaking = true;
   paused = false;
+  updatePrimary();
   announce("开始朗读");
   while (speaking && token === playToken && lineIndex < lines.length) {
     renderLine();
@@ -225,6 +232,7 @@ async function startReading() {
     saveProgress();
     if (lineIndex >= lines.length - 1) {
       speaking = false;
+      updatePrimary();
       setStatus("这一页读完了。翻页后会自动读新的一页。", { speak: true });
       return;
     }
@@ -238,6 +246,7 @@ function pauseReading() {
   playToken += 1;
   speaking = false;
   paused = true;
+  updatePrimary();
   voice.stop();
   setStatus("已暂停。", { speak: true });
 }
