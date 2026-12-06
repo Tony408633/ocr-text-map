@@ -399,3 +399,31 @@ input[type="range"] {
 .qr-box svg { width: min(240px, 70vw); height: auto; }
 
 a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+
+
+/* 手势：全屏映射层与骨架画布（骨架只给旁人看，不影响读屏） */
+.gesture-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+}
+.gesture-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  pointer-events: none;
+  opacity: 0.3;
+}
+.gesture-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}

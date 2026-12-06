@@ -4,6 +4,7 @@
    功能与后端和完整版完全一致，只是界面被压到最少。 */
 
 import { api, isNetworkError } from "./lib/api.js";
+import "./lib/gesture-engine.js";
 import {
   state,
   boot,
@@ -60,6 +61,25 @@ let pairingPhase = "idle";
 let pairingDeviceId = null;
 let pairingTimer = null;
 let pageRotation = 0;
+let pageLines = [];
+const GESTURE_ECHO_KEY = "paperpal.v2.gestureEcho";
+const gesture = {
+  on: false,
+  loading: false,
+  engine: null,
+  stream: null,
+  wordEcho: (() => {
+    try {
+      return localStorage.getItem(GESTURE_ECHO_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })(),
+  pausedByGesture: false,
+  lastSelection: "",
+  lastMoveAt: 0,
+  handsPromise: null,
+};
 const LAYOUT_KEY = "paperpal.v2.layout";
 let pageLayout = (() => {
   try {
@@ -189,10 +209,12 @@ async function loadPage(targetBookId, number, index = 0, { speak = false } = {})
     bookTitle = current.bookTitle || findBook(targetBookId)?.title || "我的书";
     pageNumber = Number(current.pageNumber) || number;
     lines = currentLines().map((line) => ({ text: line.text }));
+    pageLines = Array.isArray(current.page.lines) ? current.page.lines : [];
     lineIndex = Math.min(Math.max(0, index), Math.max(0, lines.length - 1));
     setLine(lineIndex);
     renderLine();
     setStatus(`第 ${pageNumber} 页，共 ${lines.length} 行。`, { speak: false });
+    syncGestureMap();
     if (speak) void startReading();
     return true;
   } catch (error) {
@@ -210,6 +232,11 @@ function saveProgress() {
 async function startReading() {
   if (!lines.length) {
     setStatus("先打开一页书，或点“拍一页并朗读”。", { speak: true });
+    return;
+  }
+  if (!voice.voiceEnabled() || voice.screenReaderMode()) {
+    renderLine();
+    setStatus("语音朗读已关闭（或处于读屏模式），可以用“下一行”逐行看。", { speak: true });
     return;
   }
   const token = ++playToken;
@@ -330,6 +357,10 @@ async function togglePrimary() {
     stopAuto();
     return;
   }
+  if (gesture.on) {
+    stopGesture(true);
+    setStatus("已关闭手势，改用自动朗读。", { speak: true });
+  }
   if (!bookId) {
     const first = state.books?.[0];
     if (first) {
@@ -370,6 +401,13 @@ async function togglePrimary() {
 function stopAuto() {
   autoOn = false;
   autoscan.stop();
+  // 释放后摄像头，避免和手势的前摄像头抢设备、也省电
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((track) => track.stop());
+    cameraStream = null;
+  }
+  const video = $("#cam");
+  if (video) video.srcObject = null;
   updatePrimary();
   if (!speaking) voice.stop();
   setStatus("已停止自动朗读。", { speak: true });
@@ -427,7 +465,9 @@ async function capturePage(file) {
   }
   bookId = targetBook;
   bookTitle = findBook(bookId)?.title || "我的书";
-  const nextNumber = pageNumber + 1 || 1;
+  const detail = await api.getBook(bookId).catch(() => null);
+  const known = (detail?.book?.pages || detail?.pages || []).map((page) => Number(page.page_number) || 0);
+  const nextNumber = Math.max(pageNumber || 0, ...known, 0) + 1;
   setStatus("正在识别这一页，请稍等…", { speak: true });
   try {
     const payload = await api.scanPage({
@@ -457,6 +497,7 @@ async function addNote() {
     return;
   }
   const field = el("textarea", { rows: "3", placeholder: "说出或输入这条批注" });
+  if (gesture.lastSelection) field.value = gesture.lastSelection;
   const value = await openDialog({
     title: "添加批注",
     body: el(
@@ -738,10 +779,11 @@ function applyPrefs() {
   $("#voiceBtn")?.setAttribute("aria-pressed", String(state.settings.voice_enabled !== false));
   $("#layoutBtn")?.setAttribute("aria-pressed", String(pageLayout === "columns"));
   const theme = state.settings.theme || "auto";
-  document.documentElement.dataset.theme = theme;
+  applyTheme(theme);
   for (const button of document.querySelectorAll("[data-theme-set]")) {
     button.setAttribute("aria-pressed", String(button.dataset.themeSet === theme));
   }
+  $("#gestureEchoBtn")?.setAttribute("aria-pressed", String(gesture.wordEcho));
   voice.configure(state.settings);
 }
 
@@ -1020,6 +1062,295 @@ async function voiceCommand() {
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/* 手势控制（gesture-engine）                                                  */
+/* -------------------------------------------------------------------------- */
+
+const HANDS_CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/";
+const HANDS_CDN_BACKUP = "https://unpkg.com/@mediapipe/hands@0.4.1675469240/";
+
+function applyTheme(choice) {
+  const effective =
+    choice === "auto" ? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light") : choice;
+  document.documentElement.dataset.theme = effective;
+  document.documentElement.dataset.themeChoice = choice;
+}
+
+function setGestureStatus(text) {
+  const node = $("#gestureStatus");
+  if (node) node.textContent = text;
+}
+
+function updateGestureUI() {
+  const button = $("#gestureBtn");
+  if (button) {
+    button.textContent = gesture.on ? "关闭手势" : "开启手势";
+    button.setAttribute("aria-pressed", String(gesture.on));
+  }
+  $("#gestureEchoBtn")?.setAttribute("aria-pressed", String(gesture.wordEcho));
+}
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.crossOrigin = "anonymous";
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("下载失败：" + src));
+    document.head.append(script);
+    window.setTimeout(() => reject(new Error("加载超时：" + src)), 25000);
+  });
+}
+
+async function loadHandsModel() {
+  if (window.Hands) return null;
+  if (gesture.handsPromise) return gesture.handsPromise;
+  gesture.handsPromise = (async () => {
+    let lastError = null;
+    for (const base of [HANDS_CDN, HANDS_CDN_BACKUP]) {
+      try {
+        await loadScriptOnce(base + "hands.js");
+        if (window.Hands) {
+          gesture.cdnBase = base;
+          return base;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError || new Error("手势模型下载失败，请检查网络");
+  })().catch((error) => {
+    gesture.handsPromise = null;
+    throw error;
+  });
+  return gesture.handsPromise;
+}
+
+/** 用当前页的 OCR 行坐标生成 gesture-engine 需要的文字地图。 */
+function buildGestureMap() {
+  const raw = Array.isArray(pageLines) && pageLines.length
+    ? pageLines
+    : lines.map((line, index) => ({ id: `l${index + 1}`, text: line.text, bbox: [] }));
+  if (!raw.length) return null;
+
+  const boxes = raw.map((line) => (Array.isArray(line.bbox) ? line.bbox.map(Number) : null));
+  const hasBoxes = boxes.every((box) => box && box.length === 4 && box[2] > 0 && box[3] > 0);
+  const width = hasBoxes ? Math.max(...boxes.map((box) => box[0] + box[2])) : 1000;
+  const height = hasBoxes ? Math.max(...boxes.map((box) => box[1] + box[3])) : 1000;
+  const lineHeight = height / raw.length;
+
+  const mapped = raw.map((line, index) => ({
+    id: String(line.id || `l${index + 1}`),
+    text: String(line.text || "").trim() || "…",
+    reading_order: index + 1,
+    bbox_rectified: hasBoxes
+      ? boxes[index]
+      : [width * 0.04, index * lineHeight + lineHeight * 0.08, width * 0.92, lineHeight * 0.84],
+  }));
+  return { lines: mapped, rectified_size: [width, height], source_size: [width, height] };
+}
+
+function syncGestureMap() {
+  if (!gesture.on || !gesture.engine) return;
+  const map = buildGestureMap();
+  if (!map) {
+    setGestureStatus("这一页没有文字，手势暂不可用。");
+    return;
+  }
+  try {
+    gesture.engine.setTextMap(map);
+    setGestureStatus(`手势已同步：第 ${pageNumber} 页，共 ${map.lines.length} 行。`);
+  } catch (error) {
+    setGestureStatus("手势地图失败：" + (error?.message || error));
+  }
+}
+
+async function startGesture() {
+  if (gesture.on || gesture.loading) return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    setStatus("手势需要 HTTPS 和摄像头：请用隧道地址打开。", { speak: true });
+    setGestureStatus("不可用：需要 HTTPS 和摄像头。");
+    return;
+  }
+  if (!lines.length) {
+    setStatus("先打开一页书，再开启手势。", { speak: true });
+    setGestureStatus("还没有书页。");
+    return;
+  }
+  if (autoOn) {
+    stopAuto();
+    setStatus("已关闭自动朗读，切换到手势控制。", { speak: true });
+  }
+
+  gesture.loading = true;
+  setGestureStatus("正在加载手势模型…");
+  try {
+    await loadHandsModel();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "user" },
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        frameRate: { ideal: 20, max: 24 },
+      },
+    });
+    gesture.stream = stream;
+    const video = $("#gestureCam");
+    video.srcObject = stream;
+    await video.play();
+
+    const engine = new window.GestureEngine(video, {
+      canvas: $("#gestureCanvas"),
+      mapViewport: $("#gestureViewport"),
+      requestCamera: false,
+      mirrored: true,
+      soundEnabled: true,
+      locateFile: (file) => (gesture.cdnBase || HANDS_CDN) + file,
+      onHistory: handleGestureHistory,
+      onWordFocus: handleGestureWord,
+      onSelection: handleGestureSelection,
+      onStateChange: handleGestureState,
+      onError: (error) => setGestureStatus("手势出错：" + (error?.message || error)),
+    });
+    engine.setTextMap(buildGestureMap());
+    await engine.init();
+
+    gesture.engine = engine;
+    gesture.on = true;
+    updateGestureUI();
+    setGestureStatus("手势已开启：上下移动食指换行，五指张开暂停。");
+    announce("手势已开启。上下移动食指换行，五指张开暂停。");
+  } catch (error) {
+    stopGesture(true);
+    const message = location.protocol === "file:"
+      ? "双击打开时浏览器不给摄像头；请从隧道或局域网地址打开。"
+      : (error?.message || "请检查摄像头权限");
+    setStatus("手势开启失败：" + message, { speak: true });
+    setGestureStatus("开启失败：" + message);
+  } finally {
+    gesture.loading = false;
+  }
+}
+
+function stopGesture(silent = false) {
+  gesture.on = false;
+  gesture.pausedByGesture = false;
+  try {
+    gesture.engine?.destroy?.();
+  } catch {
+    /* 忽略 */
+  }
+  gesture.engine = null;
+  if (gesture.stream) {
+    gesture.stream.getTracks().forEach((track) => track.stop());
+    gesture.stream = null;
+  }
+  const video = $("#gestureCam");
+  if (video) video.srcObject = null;
+  updateGestureUI();
+  if (!silent) {
+    setGestureStatus("手势已关闭。");
+    setStatus("手势已关闭。", { speak: true });
+  }
+}
+
+function toggleGesture() {
+  if (gesture.on) stopGesture();
+  else void startGesture();
+}
+
+function jumpToLineIndex(index) {
+  if (!lines.length) return;
+  const next = Math.min(Math.max(0, index), lines.length - 1);
+  if (next === lineIndex) return;
+  const wasReading = speaking;
+  playToken += 1;
+  speaking = false;
+  lineIndex = next;
+  saveProgress();
+  renderLine();
+  vibrate(8);
+  if (wasReading) void startReading();
+}
+
+function gestureJump(lineId) {
+  const map = gesture.engine?.getTextMap?.();
+  const list = map?.lines || [];
+  const index = list.findIndex((line) => String(line.id) === String(lineId));
+  if (index < 0) return;
+  const now = Date.now();
+  if (now - gesture.lastMoveAt < 220) return;
+  gesture.lastMoveAt = now;
+  jumpToLineIndex(index);
+}
+
+function handleGestureHistory(entry) {
+  if (!entry) return;
+  switch (entry.type) {
+    case "next_line":
+    case "read_up":
+    case "missed_line":
+    case "skip_line":
+      gestureJump(entry.detail);
+      break;
+    case "pause":
+      if (/五指/.test(String(entry.detail))) {
+        if (speaking) {
+          gesture.pausedByGesture = true;
+          pauseReading();
+        }
+        announce("手势暂停。动一下食指继续。");
+      }
+      // 手放下、被遮挡不更新界面状态，避免反复打断
+      return;
+    case "resume":
+      if (gesture.pausedByGesture) {
+        gesture.pausedByGesture = false;
+        void startReading();
+        announce("继续朗读。");
+      }
+      break;
+    default:
+      break;
+  }
+  const label = entry.title || entry.type || "手势";
+  setGestureStatus(label + (entry.detail ? " · " + entry.detail : ""));
+}
+
+function handleGestureWord(data) {
+  if (!data) return;
+  if (data.event === "missed_line" || data.event === "skip_line") {
+    gestureJump(data.lineId);
+    return;
+  }
+  if (data.event !== "focus" || !gesture.wordEcho || speaking) return;
+  const word = String(data.word || "").trim();
+  if (!word) return;
+  void voice.speak(word, { rate: Number(state.settings.voice_rate) || 1, interrupt: true });
+  setGestureStatus("指读：" + word);
+}
+
+function handleGestureSelection(data) {
+  const text = String(data?.text || "").replace(/\s+/g, " ").trim();
+  gesture.lastSelection = text;
+  if (!text) {
+    setGestureStatus("框选没有命中文字。");
+    return;
+  }
+  announce("已选中：" + text.slice(0, 80));
+  setGestureStatus("已选中：" + text.slice(0, 60));
+  vibrate([10, 40, 10]);
+}
+
+function handleGestureState(info) {
+  if (!info) return;
+  const hint = String(info.hint || "");
+  // 手放下时引擎会报“未检测到手”，不要反复打断提示
+  if (/未检测到手/.test(hint)) return;
+  setGestureStatus((info.label || "手势") + (hint ? " · " + hint : ""));
+}
+
 function refreshCounts() {
   const count = (node, value) => {
     if (!node) return;
@@ -1169,6 +1500,19 @@ function handleAction(action) {
       break;
     case "clear":
       void clearData();
+      break;
+    case "gesture-toggle":
+      toggleGesture();
+      break;
+    case "gesture-echo":
+      gesture.wordEcho = !gesture.wordEcho;
+      try {
+        localStorage.setItem(GESTURE_ECHO_KEY, gesture.wordEcho ? "1" : "0");
+      } catch {
+        /* 忽略 */
+      }
+      applyPrefs();
+      setStatus(gesture.wordEcho ? "指读单字已开启。" : "指读单字已关闭。", { speak: true });
       break;
     case "voice":
       void voiceCommand();
@@ -1339,6 +1683,13 @@ async function init() {
       renderBooks();
     }
   });
+
+  // 调试/自检入口：控制台里可以查看手势状态与文字地图
+  window.paperpalV2 = {
+    get gesture() { return gesture; },
+    get engine() { return gesture.engine; },
+    buildGestureMap,
+  };
 
   if (location.hash === "#/all") showScreen("all");
   else showScreen("read");

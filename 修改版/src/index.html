@@ -94,6 +94,26 @@
       </section>
 
       <section class="panel">
+        <button class="panel-head" type="button" data-toggle="gesture" aria-expanded="false">
+          手势控制 <span class="count">实验</span>
+        </button>
+        <div id="panel-gesture" class="panel-body" hidden>
+          <p id="gestureStatus" class="hint" role="status" aria-live="polite">未开启。开启后可以用手势换行、暂停和框选。</p>
+          <div class="grid2">
+            <button class="btn btn-soft" type="button" data-action="gesture-toggle" id="gestureBtn" aria-pressed="false">开启手势</button>
+            <button class="btn btn-soft" type="button" data-action="gesture-echo" id="gestureEchoBtn" aria-pressed="false">指读单字</button>
+          </div>
+          <ul class="gesture-list">
+            <li>食指上下移动 → 上一行 / 下一行</li>
+            <li>食指划过行尾 → 进入下一行</li>
+            <li>双手食指按住 → 框选，读选中文字</li>
+            <li>五指张开 0.5 秒 → 暂停；动一下食指继续</li>
+          </ul>
+          <p class="hint">需要摄像头：首次使用会联网加载约 10MB 的手势模型；手机请用 HTTPS 打开。</p>
+        </div>
+      </section>
+
+      <section class="panel">
         <button class="panel-head" type="button" data-toggle="prefs" aria-expanded="false">阅读设置</button>
         <div id="panel-prefs" class="panel-body" hidden>
           <label class="slider-row" for="rateInput">朗读速度 <output id="rateOut">1.0×</output></label>
@@ -154,6 +174,10 @@
 
   <!-- 自动扫描用的摄像头（不显示画面，只取帧） -->
   <video id="cam" class="camera-hidden" playsinline muted autoplay></video>
+
+  <video id="gestureCam" class="camera-hidden" playsinline muted></video>
+  <div id="gestureViewport" class="gesture-viewport" aria-hidden="true"></div>
+  <canvas id="gestureCanvas" class="gesture-canvas" aria-hidden="true"></canvas>
 
   <!-- 全局提示与对话框 -->
   <div id="toast" class="toast" role="status" hidden><span id="toastText"></span></div>
