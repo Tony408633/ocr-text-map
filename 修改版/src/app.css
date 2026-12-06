@@ -427,3 +427,5 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   font-size: 0.88rem;
   line-height: 1.5;
 }
+
+.gesture-live { font-size: 0.82rem; color: var(--jade-ink); }

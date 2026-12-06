@@ -99,16 +99,24 @@
         </button>
         <div id="panel-gesture" class="panel-body" hidden>
           <p id="gestureStatus" class="hint" role="status" aria-live="polite">未开启。开启后可以用手势换行、暂停和框选。</p>
+          <p id="gestureLive" class="hint gesture-live">未开启摄像头。</p>
           <div class="grid2">
             <button class="btn btn-soft" type="button" data-action="gesture-toggle" id="gestureBtn" aria-pressed="false">开启手势</button>
             <button class="btn btn-soft" type="button" data-action="gesture-echo" id="gestureEchoBtn" aria-pressed="false">指读单字</button>
           </div>
           <ul class="gesture-list">
-            <li>食指上下移动 → 上一行 / 下一行</li>
-            <li>食指划过行尾 → 进入下一行</li>
-            <li>双手食指按住 → 框选，读选中文字</li>
-            <li>五指张开 0.5 秒 → 暂停；动一下食指继续</li>
+            <li>手向右挥 / 向下挥 → 下一行</li>
+            <li>手向左挥 / 向上挥 → 上一行</li>
+            <li>张开五指停 0.8 秒 → 朗读 / 暂停</li>
+            <li>握拳停 0.8 秒 → 重读当前行</li>
+            <li>（进阶）双手食指框选 → 读选中文字</li>
           </ul>
+          <p class="hint" id="gestureTip">把手放在前置摄像头前 20~40 厘米，随手挥动即可，不需要摆特定手势。</p>
+          <div class="seg" role="group" aria-label="手势灵敏度">
+            <button class="seg-btn" type="button" data-gesture-sensitivity="low" aria-pressed="false">低</button>
+            <button class="seg-btn" type="button" data-gesture-sensitivity="mid" aria-pressed="true">中</button>
+            <button class="seg-btn" type="button" data-gesture-sensitivity="high" aria-pressed="false">高</button>
+          </div>
           <p class="hint">需要摄像头：首次使用会联网加载约 10MB 的手势模型；手机请用 HTTPS 打开。</p>
         </div>
       </section>

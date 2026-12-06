@@ -79,6 +79,15 @@ const gesture = {
   lastSelection: "",
   lastMoveAt: 0,
   handsPromise: null,
+  sensitivity: (() => {
+    try {
+      const saved = localStorage.getItem("paperpal.v2.gestureSensitivity");
+      return saved === "low" || saved === "high" ? saved : "mid";
+    } catch {
+      return "mid";
+    }
+  })(),
+  tracker: { samples: [], lastSwipeAt: 0, hold: null, holdArmed: true, lastPalm: null, lastSeenAt: 0 },
 };
 const LAYOUT_KEY = "paperpal.v2.layout";
 let pageLayout = (() => {
@@ -784,6 +793,9 @@ function applyPrefs() {
     button.setAttribute("aria-pressed", String(button.dataset.themeSet === theme));
   }
   $("#gestureEchoBtn")?.setAttribute("aria-pressed", String(gesture.wordEcho));
+  for (const button of document.querySelectorAll("[data-gesture-sensitivity]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.gestureSensitivity === gesture.sensitivity));
+  }
   voice.configure(state.settings);
 }
 
@@ -1191,9 +1203,9 @@ async function startGesture() {
       audio: false,
       video: {
         facingMode: { ideal: "user" },
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        frameRate: { ideal: 20, max: 24 },
+        width: { ideal: 960 },
+        height: { ideal: 540 },
+        frameRate: { ideal: 24, max: 30 },
       },
     });
     gesture.stream = stream;
@@ -1212,6 +1224,7 @@ async function startGesture() {
       onWordFocus: handleGestureWord,
       onSelection: handleGestureSelection,
       onStateChange: handleGestureState,
+      onHandUpdate: handleHandUpdate,
       onError: (error) => setGestureStatus("手势出错：" + (error?.message || error)),
     });
     engine.setTextMap(buildGestureMap());
@@ -1220,8 +1233,8 @@ async function startGesture() {
     gesture.engine = engine;
     gesture.on = true;
     updateGestureUI();
-    setGestureStatus("手势已开启：上下移动食指换行，五指张开暂停。");
-    announce("手势已开启。上下移动食指换行，五指张开暂停。");
+    setGestureStatus("手势已开启：随手左右或上下挥动换行，张开五指暂停。");
+    announce("手势已开启。把手放在摄像头前，向右或向下挥是下一行，向左或向上挥是上一行，张开五指停一下是暂停。");
   } catch (error) {
     stopGesture(true);
     const message = location.protocol === "file:"
@@ -1288,35 +1301,162 @@ function gestureJump(lineId) {
 
 function handleGestureHistory(entry) {
   if (!entry) return;
-  switch (entry.type) {
-    case "next_line":
-    case "read_up":
-    case "missed_line":
-    case "skip_line":
-      gestureJump(entry.detail);
-      break;
-    case "pause":
-      if (/五指/.test(String(entry.detail))) {
-        if (speaking) {
-          gesture.pausedByGesture = true;
-          pauseReading();
-        }
-        announce("手势暂停。动一下食指继续。");
-      }
-      // 手放下、被遮挡不更新界面状态，避免反复打断
-      return;
-    case "resume":
-      if (gesture.pausedByGesture) {
-        gesture.pausedByGesture = false;
-        void startReading();
-        announce("继续朗读。");
-      }
-      break;
-    default:
-      break;
+  // 换行/暂停由下面更宽容的滑动识别负责；这里只保留“指读模式”的漏读与跳读
+  if (entry.type === "missed_line" || entry.type === "skip_line") {
+    gestureJump(entry.detail);
   }
-  const label = entry.title || entry.type || "手势";
-  setGestureStatus(label + (entry.detail ? " · " + entry.detail : ""));
+}
+
+const GESTURE_SWIPE = {
+  low: { distance: 0.22, window: 460 },
+  mid: { distance: 0.15, window: 400 },
+  high: { distance: 0.11, window: 350 },
+};
+const GESTURE_HOLD_MS = 800;
+
+function palmCenter(landmarks) {
+  if (!Array.isArray(landmarks) || landmarks.length < 21) return null;
+  const ids = [0, 5, 9, 13, 17];
+  let x = 0;
+  let y = 0;
+  for (const id of ids) {
+    x += landmarks[id].x;
+    y += landmarks[id].y;
+  }
+  return { x: x / ids.length, y: y / ids.length };
+}
+
+function gestureFeedback(text, tone = 880) {
+  setGestureStatus(text);
+  if (text) screenReaderSay(text);
+  try {
+    gesture.engine?.playTone?.(tone, 0.05);
+  } catch {
+    /* 忽略 */
+  }
+  vibrate(14);
+}
+
+function doGestureAction(action) {
+  const now = Date.now();
+  if (now - gesture.tracker.lastSwipeAt < 420) return;
+  gesture.tracker.lastSwipeAt = now;
+
+  if (action === "next") {
+    if (!lines.length) return;
+    jumpToLineIndex(lineIndex + 1);
+    gestureFeedback("下一行", 920);
+    if (!speaking) repeatLine();
+  } else if (action === "prev") {
+    if (!lines.length) return;
+    jumpToLineIndex(lineIndex - 1);
+    gestureFeedback("上一行", 700);
+    if (!speaking) repeatLine();
+  } else if (action === "toggle") {
+    if (speaking) {
+      pauseReading();
+      gestureFeedback("暂停", 600);
+    } else {
+      void startReading();
+      gestureFeedback("继续朗读", 980);
+    }
+  } else if (action === "repeat") {
+    repeatLine();
+    gestureFeedback("重读这一行", 820);
+  }
+}
+
+function detectSwipe(now) {
+  const tracker = gesture.tracker;
+  const config = GESTURE_SWIPE[gesture.sensitivity] || GESTURE_SWIPE.mid;
+  const samples = tracker.samples;
+  while (samples.length && now - samples[0].t > config.window) samples.shift();
+  if (samples.length < 2) return null;
+
+  const latest = samples[samples.length - 1];
+  const base = samples[0];
+  const duration = latest.t - base.t;
+  if (duration < 90) return null;
+
+  const dx = latest.x - base.x;
+  const dy = latest.y - base.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance < config.distance) return null;
+
+  // 手慢慢漂移不算挥手：要求平均速度够快
+  const speed = distance / (duration / 1000);
+  if (speed < 0.42) return null;
+
+  // 前置摄像头原始画面没有镜像：手向右挥时图像 x 变小，所以 dx<0 才是“向右”
+  if (Math.abs(dx) >= Math.abs(dy) * 1.15) {
+    return dx < 0 ? "next" : "prev";
+  }
+  if (Math.abs(dy) >= Math.abs(dx) * 1.15) {
+    return dy > 0 ? "next" : "prev";
+  }
+  return null;
+}
+
+function detectHold(hand, now) {
+  const tracker = gesture.tracker;
+  const count = Number(hand?.fingers?.count);
+  const posture = count >= 5 ? "open" : count === 0 ? "fist" : "";
+  if (!posture) {
+    tracker.hold = null;
+    tracker.holdArmed = true;
+    return;
+  }
+  if (!tracker.hold || tracker.hold.posture !== posture) {
+    tracker.hold = { posture, since: now };
+    tracker.holdArmed = true;
+    return;
+  }
+  if (!tracker.holdArmed) return;
+  if (now - tracker.hold.since < GESTURE_HOLD_MS) return;
+  tracker.holdArmed = false;
+  if (posture === "open") doGestureAction("toggle");
+  else if (posture === "fist") doGestureAction("repeat");
+}
+
+function handleHandUpdate(payload) {
+  if (!gesture.on) return;
+  const tracker = gesture.tracker;
+  const hands = payload?.hands || [];
+  const now = performance.now();
+  if (now - (gesture.lastLiveAt || 0) > 450) {
+    gesture.lastLiveAt = now;
+    const live = $("#gestureLive");
+    if (live) {
+      live.textContent = hands.length
+        ? `已看到 ${hands.length} 只手 · ${Math.round(payload.fps || 0)} 帧/秒`
+        : "没看到手：把手放到前置摄像头前 20~40 厘米";
+    }
+  }
+  if (!hands.length) {
+    // MediaPipe 偶尔丢一帧，不能立刻清空缓冲，否则挥手永远凑不满位移
+    if (!tracker.lastSeenAt) tracker.lastSeenAt = now;
+    if (now - tracker.lastSeenAt > 700) {
+      tracker.samples.length = 0;
+      tracker.hold = null;
+      tracker.holdArmed = true;
+    }
+    return;
+  }
+  tracker.lastSeenAt = now;
+
+  const hand = hands[0];
+  const palm = palmCenter(hand.landmarks);
+  if (palm) {
+    tracker.samples.push({ x: palm.x, y: palm.y, t: now });
+    if (tracker.samples.length > 40) tracker.samples.shift();
+  }
+
+  detectHold(hand, now);
+  const action = detectSwipe(now);
+  if (action) {
+    tracker.samples.length = 0;
+    doGestureAction(action);
+  }
 }
 
 function handleGestureWord(data) {
@@ -1571,6 +1711,21 @@ function bind() {
       void updateSetting({ theme: themeButton.dataset.themeSet });
       return;
     }
+    const sensitivityButton = event.target.closest("[data-gesture-sensitivity]");
+    if (sensitivityButton) {
+      event.preventDefault();
+      gesture.sensitivity = sensitivityButton.dataset.gestureSensitivity;
+      try {
+        localStorage.setItem("paperpal.v2.gestureSensitivity", gesture.sensitivity);
+      } catch {
+        /* 忽略 */
+      }
+      applyPrefs();
+      const names = { low: "低", mid: "中", high: "高" };
+      setStatus(`手势灵敏度：${names[gesture.sensitivity] || gesture.sensitivity}`, { speak: true });
+      return;
+    }
+
     const toggle = event.target.closest("[data-toggle]");
     if (toggle) {
       const name = toggle.dataset.toggle;
@@ -1690,6 +1845,7 @@ async function init() {
     get gesture() { return gesture; },
     get engine() { return gesture.engine; },
     buildGestureMap,
+    handleHandUpdate,
   };
 
   document.addEventListener("visibilitychange", () => {
