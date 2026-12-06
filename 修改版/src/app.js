@@ -22,6 +22,7 @@ import {
   updateNote,
   deleteBook,
   refreshStats,
+  refreshBooks,
   exportData,
   importData,
   clearAllData,
@@ -570,6 +571,12 @@ function renderBooks() {
         el("button", {
           class: "mini",
           type: "button",
+          text: "改名",
+          onclick: () => void renameBook(book),
+        }),
+        el("button", {
+          class: "mini",
+          type: "button",
           text: "跳页",
           onclick: () => void jumpToPage(book),
         }),
@@ -855,6 +862,26 @@ function renderStats() {
   const minutes = Math.round(Number(stats.reading_seconds || 0) / 60);
   const streak = Number(stats.streak_days || 0);
   node.textContent = `已读 ${pages} 页 · 批注 ${notes} 条 · 累计朗读 ${minutes} 分钟 · 连续 ${streak} 天`;
+}
+
+async function renameBook(book) {
+  const field = el("input", { type: "text", value: book.title, maxlength: "60" });
+  const value = await openDialog({
+    title: "修改书名",
+    body: field,
+    confirmText: "保存",
+    getValue: () => field.value.trim(),
+  });
+  if (!value) return;
+  try {
+    await api.updateBook(book.id, { title: value });
+    await refreshBooks();
+    renderBooks();
+    if (bookId === book.id) bookTitle = value;
+    setStatus(`书名已改为${value}。`, { speak: true });
+  } catch (error) {
+    setStatus("改名失败：" + (error?.message || ""), { speak: true });
+  }
 }
 
 async function jumpToPage(book) {
