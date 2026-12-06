@@ -117,6 +117,21 @@
             <button class="seg-btn" type="button" data-gesture-sensitivity="mid" aria-pressed="true">中</button>
             <button class="seg-btn" type="button" data-gesture-sensitivity="high" aria-pressed="false">高</button>
           </div>
+          <div class="gesture-divider"></div>
+          <p class="hint"><strong>指读：</strong>手机架在书上方，用食指点书上的字，纸伴读那个字。</p>
+          <div class="grid2">
+            <button class="btn btn-soft" type="button" data-action="pointer-toggle" id="pointerBtn" aria-pressed="false">开启指读</button>
+            <button class="btn btn-soft" type="button" data-action="pointer-scan">识别这一页</button>
+          </div>
+          <button class="btn btn-soft" type="button" data-action="pointer-auto" id="pointerAutoBtn" aria-pressed="true">翻页后自动重识别：开</button>
+          <div class="seg" role="group" aria-label="指读单位">
+            <button class="seg-btn" type="button" data-pointer-unit="char" aria-pressed="true">读字</button>
+            <button class="seg-btn" type="button" data-pointer-unit="word" aria-pressed="false">读词</button>
+            <button class="seg-btn" type="button" data-pointer-unit="line" aria-pressed="false">读整行</button>
+          </div>
+          <p id="pointerStatus" class="hint gesture-live" role="status" aria-live="polite">未开启指读。</p>
+          <p id="pointerLive" class="hint">未开启摄像头。</p>
+
           <p class="hint">需要摄像头：首次使用会联网加载约 10MB 的手势模型；手机请用 HTTPS 打开。</p>
         </div>
       </section>
@@ -184,6 +199,7 @@
   <video id="cam" class="camera-hidden" playsinline muted autoplay></video>
 
   <video id="gestureCam" class="camera-hidden" playsinline muted></video>
+  <video id="pointerCam" class="camera-hidden" playsinline muted></video>
   <div id="gestureViewport" class="gesture-viewport" aria-hidden="true"></div>
   <canvas id="gestureCanvas" class="gesture-canvas" aria-hidden="true"></canvas>
 

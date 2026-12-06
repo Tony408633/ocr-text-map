@@ -89,6 +89,37 @@ const gesture = {
   })(),
   tracker: { samples: [], lastSwipeAt: 0, hold: null, holdArmed: true, lastPalm: null, lastSeenAt: 0 },
 };
+
+const pointer = {
+  on: false,
+  loading: false,
+  stream: null,
+  video: null,
+  hands: null,
+  map: null,
+  unit: (() => {
+    try {
+      const saved = localStorage.getItem("paperpal.v2.pointerUnit");
+      return saved === "word" || saved === "line" ? saved : "char";
+    } catch {
+      return "char";
+    }
+  })(),
+  lastKey: "",
+  stableAt: 0,
+  lastSpeakAt: 0,
+  loopTimer: 0,
+  scanning: false,
+  lastScanAt: 0,
+  noHandSince: 0,
+  autoRescan: (() => {
+    try {
+      return localStorage.getItem("paperpal.v2.pointerAuto") !== "0";
+    } catch {
+      return true;
+    }
+  })(),
+};
 const LAYOUT_KEY = "paperpal.v2.layout";
 let pageLayout = (() => {
   try {
@@ -369,6 +400,10 @@ async function togglePrimary() {
   if (gesture.on) {
     stopGesture(true);
     setStatus("已关闭手势，改用自动朗读。", { speak: true });
+  }
+  if (pointer.on) {
+    stopPointer(true);
+    setStatus("已关闭指读，改用自动朗读。", { speak: true });
   }
   if (!bookId) {
     const first = state.books?.[0];
@@ -796,6 +831,7 @@ function applyPrefs() {
   for (const button of document.querySelectorAll("[data-gesture-sensitivity]")) {
     button.setAttribute("aria-pressed", String(button.dataset.gestureSensitivity === gesture.sensitivity));
   }
+  updatePointerUI();
   voice.configure(state.settings);
 }
 
@@ -1194,6 +1230,9 @@ async function startGesture() {
     stopAuto();
     setStatus("已关闭自动朗读，切换到手势控制。", { speak: true });
   }
+  if (pointer.on) {
+    stopPointer(true);
+  }
 
   gesture.loading = true;
   setGestureStatus("正在加载手势模型…");
@@ -1492,6 +1531,332 @@ function handleGestureState(info) {
   setGestureStatus((info.label || "手势") + (hint ? " · " + hint : ""));
 }
 
+/* -------------------------------------------------------------------------- */
+/* 指读模式：后置摄像头 + 食指 → 字                                            */
+/* -------------------------------------------------------------------------- */
+
+function setPointerStatus(text) {
+  const node = $("#pointerStatus");
+  if (node) node.textContent = text;
+}
+
+function setPointerLive(text) {
+  const node = $("#pointerLive");
+  if (node) node.textContent = text;
+}
+
+function updatePointerUI() {
+  const button = $("#pointerBtn");
+  if (button) {
+    button.textContent = pointer.on ? "关闭指读" : "开启指读";
+    button.setAttribute("aria-pressed", String(pointer.on));
+  }
+  for (const node of document.querySelectorAll("[data-pointer-unit]")) {
+    node.setAttribute("aria-pressed", String(node.dataset.pointerUnit === pointer.unit));
+  }
+  const auto = $("#pointerAutoBtn");
+  if (auto) {
+    auto.textContent = `翻页后自动重识别：${pointer.autoRescan ? "开" : "关"}`;
+    auto.setAttribute("aria-pressed", String(pointer.autoRescan));
+  }
+}
+
+async function startPointer() {
+  if (pointer.on || pointer.loading) return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    setStatus("指读需要 HTTPS 和摄像头：请用隧道地址打开。", { speak: true });
+    setPointerStatus("不可用：需要 HTTPS 和摄像头。");
+    return;
+  }
+  if (gesture.on) stopGesture(true);
+  if (autoOn) stopAuto();
+
+  pointer.loading = true;
+  setPointerStatus("正在启动后置摄像头…");
+  try {
+    await loadHandsModel();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1280 },
+        height: { ideal: 960 },
+        frameRate: { ideal: 20, max: 30 },
+      },
+    });
+    pointer.stream = stream;
+    const video = $("#pointerCam");
+    video.srcObject = stream;
+    await video.play();
+
+    const hands = new window.Hands({ locateFile: (file) => (gesture.cdnBase || HANDS_CDN) + file });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.4,
+      minTrackingConfidence: 0.3,
+    });
+    hands.onResults(handlePointerResults);
+    pointer.hands = hands;
+    pointer.video = video;
+    pointer.on = true;
+    pointer.lastKey = "";
+    updatePointerUI();
+    setPointerStatus("指读已开启。先点“识别这一页”，再用食指指字。");
+    announce("指读已开启。把手机架在书上方，先点识别这一页，然后用食指指书上的字。");
+    pointerLoop();
+  } catch (error) {
+    stopPointer(true);
+    const message = location.protocol === "file:"
+      ? "双击打开时浏览器不给摄像头；请用隧道或局域网地址。"
+      : (error?.message || "请检查摄像头权限");
+    setStatus("指读开启失败：" + message, { speak: true });
+    setPointerStatus("开启失败：" + message);
+  } finally {
+    pointer.loading = false;
+  }
+}
+
+function pointerLoop() {
+  if (!pointer.on) return;
+  const run = async () => {
+    if (!pointer.on) return;
+    const video = pointer.video;
+    if (video && video.readyState >= 2) {
+      try {
+        await pointer.hands.send({ image: video });
+      } catch {
+        /* 单帧失败忽略 */
+      }
+    }
+    pointer.loopTimer = window.setTimeout(() => requestAnimationFrame(run), 80);
+  };
+  requestAnimationFrame(run);
+}
+
+function stopPointer(silent = false) {
+  pointer.on = false;
+  window.clearTimeout(pointer.loopTimer);
+  if (pointer.stream) {
+    pointer.stream.getTracks().forEach((track) => track.stop());
+    pointer.stream = null;
+  }
+  const video = $("#pointerCam");
+  if (video) video.srcObject = null;
+  try {
+    pointer.hands?.close?.();
+  } catch {
+    /* 忽略 */
+  }
+  pointer.hands = null;
+  pointer.map = null;
+  pointer.lastKey = "";
+  setPointerLive("未开启摄像头。");
+  clearPointerCanvas();
+  updatePointerUI();
+  if (!silent) {
+    setPointerStatus("指读已关闭。");
+    setStatus("指读已关闭。", { speak: true });
+  }
+}
+
+function togglePointer() {
+  if (pointer.on) stopPointer();
+  else void startPointer();
+}
+
+function clearPointerCanvas() {
+  const canvas = $("#gestureCanvas");
+  const ctx = canvas?.getContext?.("2d");
+  if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+async function capturePointerFrame() {
+  const video = pointer.video;
+  if (!video || !video.videoWidth) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0);
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.92));
+}
+
+async function scanPointerPage() {
+  if (!pointer.on) {
+    setStatus("先开启指读。", { speak: true });
+    return;
+  }
+  if (pointer.scanning) return;
+  let targetBook = bookId;
+  if (!targetBook) {
+    targetBook = state.books?.[0]?.id || (await ensureDemoBook().catch(() => null))?.id;
+  }
+  if (!targetBook) {
+    setStatus("还没有书，请先拍一页或打开演示内容。", { speak: true });
+    return;
+  }
+  const file = await capturePointerFrame();
+  if (!file) {
+    setStatus("摄像头还没准备好，稍等一下再识别。", { speak: true });
+    return;
+  }
+  setPointerStatus("正在识别画面里的文字…");
+  setStatus("正在识别这一页…", { speak: true });
+  pointer.scanning = true;
+  pointer.lastScanAt = Date.now();
+  try {
+    const payload = await api.autoScan({
+      bookId: targetBook,
+      file,
+      layout: pageLayout,
+      rotation: pageRotation,
+    });
+    const page = payload?.page;
+    if (!page || !Array.isArray(page.lines) || !page.lines.length) {
+      throw new Error("画面里没识别到文字，把书放进画面、光线亮一点再试。");
+    }
+    const width = Number(page.width) || pointer.video?.videoWidth || 0;
+    const height = Number(page.height) || pointer.video?.videoHeight || 0;
+    const lines = page.lines
+      .filter((line) => Array.isArray(line.bbox) && line.bbox.length === 4 && line.bbox[3] > 0)
+      .map((line) => ({ id: String(line.id || line.reading_order), text: String(line.text || ""), bbox: line.bbox.map(Number) }));
+    if (!lines.length) throw new Error("识别结果缺少坐标，换一页再试。");
+    pointer.map = { width, height, lines };
+    await loadPage(targetBook, page.page_number, 0);
+    const chars = lines.reduce((sum, line) => sum + Array.from(line.text).length, 0);
+    setPointerStatus(`已识别 ${lines.length} 行 / ${chars} 字。用食指指字。`);
+    announce(`识别完成，共 ${lines.length} 行。用食指指书上的字，指到哪读到哪。`);
+  } catch (error) {
+    const message = error?.message || "识别失败";
+    setStatus("指读识别失败：" + message, { speak: true });
+    setPointerStatus("识别失败：" + message);
+  } finally {
+    pointer.scanning = false;
+  }
+}
+
+function pointerTargetFrom(nx, ny) {
+  const map = pointer.map;
+  if (!map || !map.lines.length || !map.width || !map.height) return null;
+  let best = null;
+  for (const line of map.lines) {
+    const [bx, by, bw, bh] = line.bbox;
+    const x0 = bx / map.width;
+    const y0 = by / map.height;
+    const w = bw / map.width;
+    const h = bh / map.height;
+    const insideX = nx >= x0 - 0.02 && nx <= x0 + w + 0.02;
+    const insideY = ny >= y0 - 0.015 && ny <= y0 + h + 0.015;
+    const distance = insideY && insideX ? 0 : Math.abs(ny - (y0 + h / 2));
+    if (!best || distance < best.distance) best = { line, x0, y0, w, h, distance };
+  }
+  if (!best || best.distance > 0.05) return null;
+  const chars = Array.from(best.line.text);
+  if (!chars.length) return null;
+  const ratio = Math.min(0.999, Math.max(0, (nx - best.x0) / best.w));
+  const index = Math.floor(ratio * chars.length);
+  return {
+    line: best.line,
+    chars,
+    index,
+    char: chars[index],
+    x: best.x0 + ((index + 0.5) / chars.length) * best.w,
+    y: best.y0 + best.h / 2,
+    width: best.w / chars.length,
+    height: best.h,
+  };
+}
+
+function pointerPhrase(target) {
+  if (!target) return "";
+  if (pointer.unit === "line") return target.line.text;
+  if (pointer.unit === "word") {
+    const start = Math.max(0, target.index - 1);
+    const end = Math.min(target.chars.length, target.index + 2);
+    return target.chars.slice(start, end).join("");
+  }
+  return target.char;
+}
+
+function drawPointerTarget(target, nx, ny) {
+  const canvas = $("#gestureCanvas");
+  const ctx = canvas?.getContext?.("2d");
+  if (!canvas || !ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (nx != null && ny != null) {
+    ctx.beginPath();
+    ctx.arc(nx * canvas.width, ny * canvas.height, 10, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(15,107,88,.7)";
+    ctx.fill();
+  }
+  if (!target) return;
+  ctx.strokeStyle = "rgba(15,107,88,.95)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(
+    target.x * canvas.width,
+    target.y * canvas.height - (target.height * canvas.height) / 2,
+    target.width * canvas.width,
+    target.height * canvas.height
+  );
+}
+
+function handlePointerResults(results) {
+  if (!pointer.on) return;
+  const landmarks = results?.multiHandLandmarks?.[0];
+  if (!landmarks || landmarks.length < 9) {
+    setPointerLive(pointer.map ? "没看到手：把食指伸到书页上方、镜头里。" : "没看到手；先点“识别这一页”。");
+    if (!pointer.noHandSince) pointer.noHandSince = performance.now();
+    // 丢一两帧不要把“稳定指字”打断
+    if (performance.now() - pointer.noHandSince > 600) {
+      clearPointerCanvas();
+      pointer.lastKey = "";
+    }
+    // 手放下且稳定 2.5 秒，才做一次自动重识别（翻页后不用手动点）
+    if (
+      pointer.autoRescan &&
+      pointer.map &&
+      !pointer.scanning &&
+      performance.now() - pointer.noHandSince > 2500 &&
+      Date.now() - pointer.lastScanAt > 6000
+    ) {
+      pointer.lastScanAt = Date.now();
+      void scanPointerPage();
+    }
+    return;
+  }
+  pointer.noHandSince = 0;
+  const tip = landmarks[8];
+  const nx = tip.x;
+  const ny = tip.y;
+  const target = pointerTargetFrom(nx, ny);
+  drawPointerTarget(target, nx, ny);
+  if (!target) {
+    setPointerLive("食指在文字外面，指到字上试试。");
+    pointer.lastKey = "";
+    return;
+  }
+
+  const key = `${target.line.id}:${pointer.unit === "line" ? "line" : target.index}:${pointer.unit}`;
+  const now = performance.now();
+  if (key !== pointer.lastKey) {
+    pointer.lastKey = key;
+    pointer.stableAt = now;
+    return;
+  }
+  if (now - pointer.stableAt < 160) return;
+  const phrase = pointerPhrase(target);
+  if (!phrase) return;
+  if (now - pointer.lastSpeakAt < 380) return;
+  pointer.lastSpeakAt = now;
+
+  const row = pointer.map.lines.findIndex((line) => line.id === target.line.id) + 1;
+  const label = pointer.unit === "line" ? `第 ${row} 行` : `第 ${row} 行第 ${target.index + 1} 字`;
+  setPointerStatus(`${label}：${phrase}`);
+  setPointerLive("已看到手");
+  vibrate(10);
+  void voice.speak(phrase, { rate: Number(state.settings.voice_rate) || 1, interrupt: true });
+}
+
 function refreshCounts() {
   const count = (node, value) => {
     if (!node) return;
@@ -1645,6 +2010,22 @@ function handleAction(action) {
     case "gesture-toggle":
       toggleGesture();
       break;
+    case "pointer-toggle":
+      togglePointer();
+      break;
+    case "pointer-scan":
+      void scanPointerPage();
+      break;
+    case "pointer-auto":
+      pointer.autoRescan = !pointer.autoRescan;
+      try {
+        localStorage.setItem("paperpal.v2.pointerAuto", pointer.autoRescan ? "1" : "0");
+      } catch {
+        /* 忽略 */
+      }
+      updatePointerUI();
+      setStatus(pointer.autoRescan ? "翻页后会自动重新识别。" : "已关闭自动重识别。", { speak: true });
+      break;
     case "gesture-echo":
       gesture.wordEcho = !gesture.wordEcho;
       try {
@@ -1711,6 +2092,21 @@ function bind() {
       void updateSetting({ theme: themeButton.dataset.themeSet });
       return;
     }
+    const unitButton = event.target.closest("[data-pointer-unit]");
+    if (unitButton) {
+      event.preventDefault();
+      pointer.unit = unitButton.dataset.pointerUnit;
+      try {
+        localStorage.setItem("paperpal.v2.pointerUnit", pointer.unit);
+      } catch {
+        /* 忽略 */
+      }
+      updatePointerUI();
+      const names = { char: "读字", word: "读词", line: "读整行" };
+      setStatus(`指读单位：${names[pointer.unit] || pointer.unit}`, { speak: true });
+      return;
+    }
+
     const sensitivityButton = event.target.closest("[data-gesture-sensitivity]");
     if (sensitivityButton) {
       event.preventDefault();
@@ -1846,6 +2242,11 @@ async function init() {
     get engine() { return gesture.engine; },
     buildGestureMap,
     handleHandUpdate,
+    get pointer() { return pointer; },
+    pointerTargetFrom,
+    scanPointerPage,
+    handlePointerResults,
+    pointerPhrase,
   };
 
   document.addEventListener("visibilitychange", () => {

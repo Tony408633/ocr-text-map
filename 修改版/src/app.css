@@ -429,3 +429,10 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 }
 
 .gesture-live { font-size: 0.82rem; color: var(--jade-ink); }
+
+
+.gesture-divider {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--line);
+}
