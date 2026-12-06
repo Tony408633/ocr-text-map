@@ -121,6 +121,18 @@ python tools\build_pages.py   # 重新生成整个 Pages 站（会自动带上 /
 
 原版仍然在 **/**，可以随时对照。
 
+### 手机打开还是原版？
+
+99% 是**旧的进程还在跑旧代码**：以前开的 `python -m paperpal tunnel`、`paperpal phone` 或残留的
+`cloudflared.exe` 会一直占着端口，隧道仍然指向旧服务。
+
+解决：双击 **`tools\restart-tunnel.bat`**（先清理旧进程，再开新隧道），用新打印的地址。
+
+- 手机打开根地址会**自动进简化版 `/v2/`**；桌面打开仍是完整版
+- 想在手机上强制看完整版：地址后加 `?full=1`，例如 `https://xxx.trycloudflare.com/?full=1`
+- 旧的“添加到主屏幕”图标可能缓存了原版：删掉旧图标，用新地址重新添加
+- 也可以直接用 `/m` 或 `/v2/`，例如 `https://xxx.trycloudflare.com/m`
+
 ## 界面预览
 
 | 首页 | 阅读 | 识别结果 |
