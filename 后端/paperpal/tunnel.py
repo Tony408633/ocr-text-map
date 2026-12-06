@@ -185,8 +185,10 @@ def run(port: int = 8900, *, open_browser: bool = True, host: str = "127.0.0.1")
         return 1
 
     phone.write_public_url(public_url)
+    mobile_url = public_url.rstrip("/") + "/m"
     print("-" * 52)
-    print("  手机打开：", public_url)
+    print("  手机打开（简化版）：", mobile_url)
+    print("  完整版：", public_url)
     print("  （公网 HTTPS，无需安装证书，4G/5G 也能打开）")
     print("-" * 52)
     print("  在电脑上打开下面的页面，用手机扫二维码：")

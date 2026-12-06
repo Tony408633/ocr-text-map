@@ -23,6 +23,25 @@
   <link rel="apple-touch-startup-image" href="./splash/launch-375x667@2x.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2)">
   <link rel="apple-touch-startup-image" href="./splash/launch-320x568@2x.png" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2)">
   <!-- splash:end -->
+  <script>
+    // 手机默认进简化版；桌面保持完整版；地址后加 ?full=1 可强制完整版
+    (function () {
+      try {
+        var path = location.pathname;
+        if (!/\/(index\.html)?$/.test(path)) return;
+        if (/\/v2\/(index\.html)?$/.test(path)) return;
+        var ua = navigator.userAgent || "";
+        var mobile = /iphone|ipad|ipod|android|mobile|harmonyos/i.test(ua) ||
+          (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+        if (!mobile || /[?&]full=1/.test(location.search)) return;
+        fetch("v2/", { method: "HEAD", cache: "no-store" })
+          .then(function (response) {
+            if (response.ok) location.replace("v2/");
+          })
+          .catch(function () {});
+      } catch (error) {}
+    })();
+  </script>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png">

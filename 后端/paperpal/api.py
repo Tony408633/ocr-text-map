@@ -114,6 +114,26 @@ def _page_payload(page: dict) -> dict:
     return page
 
 
+MOBILE_UA_HINTS = (
+    "iphone",
+    "ipad",
+    "ipod",
+    "android",
+    "mobile",
+    "windows phone",
+    "harmonyos",
+)
+
+
+def _is_mobile_request(request: Request) -> bool:
+    """手机浏览器（含 Safari 请求桌面网站的情况）默认走简化版。"""
+    ua = (request.headers.get("user-agent") or "").lower()
+    if any(hint in ua for hint in MOBILE_UA_HINTS):
+        return True
+    # iPadOS 13+ 默认伪装成 Macintosh
+    return "macintosh" in ua and "mobile" in ua
+
+
 def create_app(
     *,
     db: Database | None = None,
@@ -817,7 +837,14 @@ def create_app(
     # Web app and PWA assets
     # ------------------------------------------------------------------
     @app.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
+    async def index(request: Request, full: int = 0):
+        # 手机默认进简化版；桌面保持原版；?full=1 强制原版
+        if (
+            not full
+            and config.V2_DIR.is_dir()
+            and _is_mobile_request(request)
+        ):
+            return RedirectResponse(url="/v2/", status_code=307)
         path = config.APP_DIR / "index.html"
         if not path.is_file():
             raise HTTPException(status_code=503, detail="纸伴应用文件缺失。")
