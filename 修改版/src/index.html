@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f4ee" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1613" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="纸伴·简">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="纸伴简化版：只有两个界面，专为盲人用户设计的语音读书工具。">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png">
+  <link rel="stylesheet" href="./styles.css">
+  <title>纸伴 · 简化版</title>
+</head>
+<body>
+  <a class="skip-link" href="#mainRead">跳到主要内容</a>
+
+  <!-- ================= 界面一：读 ================= -->
+  <section id="screenRead" class="screen is-active" aria-labelledby="readTitle">
+    <header class="topbar">
+      <h1 id="readTitle">纸伴</h1>
+      <button class="topbar-btn" type="button" data-screen="all">全部功能</button>
+    </header>
+
+    <main id="mainRead" class="main">
+      <p id="status" class="status" role="status" aria-live="polite">正在准备…</p>
+
+      <button id="lineBox" class="line-box" type="button" data-action="repeat" aria-label="重复朗读当前行">
+        <span id="lineMeta" class="line-meta">还没有打开书页</span>
+        <span id="lineText" class="line-text">把手机固定在书页上方，点下面的“开始自动朗读”。</span>
+      </button>
+
+      <button id="primaryBtn" class="btn btn-primary" type="button" data-action="primary">开始自动朗读</button>
+
+      <div class="grid3">
+        <button class="btn" type="button" data-action="prev">上一行</button>
+        <button class="btn btn-strong" type="button" data-action="toggle">朗读 / 暂停</button>
+        <button class="btn" type="button" data-action="next">下一行</button>
+      </div>
+
+      <div class="grid2">
+        <button class="btn btn-soft" type="button" data-action="note">加一条批注</button>
+        <button class="btn btn-soft" type="button" data-screen="all">书架与设置</button>
+      </div>
+    </main>
+  </section>
+
+  <!-- ================= 界面二：全部 ================= -->
+  <section id="screenAll" class="screen" aria-labelledby="allTitle" hidden>
+    <header class="topbar">
+      <button class="topbar-btn" type="button" data-screen="read">返回阅读</button>
+      <h1 id="allTitle">全部功能</h1>
+    </header>
+
+    <main class="main list">
+      <button class="row row-strong" type="button" data-action="resume">继续上次阅读</button>
+      <button class="row row-strong" type="button" data-action="demo">打开演示内容</button>
+      <button class="row row-strong" type="button" data-action="capture">拍一页并朗读</button>
+      <button class="row" type="button" data-action="voice">语音指令</button>
+      <input id="pageInput" type="file" accept="image/*" capture="environment" hidden>
+
+      <section class="panel">
+        <button class="panel-head" type="button" data-toggle="books" aria-expanded="false">
+          书架 <span id="booksCount" class="count"></span>
+        </button>
+        <div id="panel-books" class="panel-body" hidden></div>
+      </section>
+
+      <section class="panel">
+        <button class="panel-head" type="button" data-toggle="notes" aria-expanded="false">
+          我的批注 <span id="notesCount" class="count"></span>
+        </button>
+        <div id="panel-notes" class="panel-body" hidden></div>
+      </section>
+
+      <section class="panel">
+        <button class="panel-head" type="button" data-toggle="devices" aria-expanded="false">
+          蓝牙耳机 <span id="devicesCount" class="count"></span>
+        </button>
+        <div id="panel-devices" class="panel-body" hidden>
+          <p id="deviceHint" class="hint">先在系统蓝牙里配对，再点下面的按钮，按一下耳机上的按键。</p>
+          <p id="mediaState" class="hint" role="status" aria-live="polite">耳机按键未启用</p>
+          <div class="grid2">
+            <button class="btn btn-soft" type="button" data-action="pair">开始侦测按键</button>
+            <button class="btn btn-soft" type="button" data-action="media-toggle">启用 / 关闭耳机按键</button>
+          </div>
+          <ul id="deviceList" class="plain-list" aria-live="polite"></ul>
+        </div>
+      </section>
+
+      <section class="panel">
+        <button class="panel-head" type="button" data-toggle="prefs" aria-expanded="false">阅读设置</button>
+        <div id="panel-prefs" class="panel-body" hidden>
+          <label class="slider-row" for="rateInput">朗读速度 <output id="rateOut">1.0×</output></label>
+          <input id="rateInput" type="range" min="0.5" max="2" step="0.05" value="1" aria-label="朗读速度">
+
+          <label class="slider-row" for="fontInput">字号 <output id="fontOut">100%</output></label>
+          <input id="fontInput" type="range" min="0.85" max="1.6" step="0.05" value="1" aria-label="字号">
+
+          <div class="seg" role="group" aria-label="主题">
+            <button class="seg-btn" type="button" data-theme-set="auto" aria-pressed="true">跟随系统</button>
+            <button class="seg-btn" type="button" data-theme-set="light" aria-pressed="false">浅色</button>
+            <button class="seg-btn" type="button" data-theme-set="dark" aria-pressed="false">深色</button>
+          </div>
+
+          <div class="grid2">
+            <button class="btn btn-soft" type="button" data-action="contrast" id="contrastBtn" aria-pressed="false">高对比度</button>
+            <button class="btn btn-soft" type="button" data-action="reader-mode" id="readerBtn" aria-pressed="false">读屏模式</button>
+          </div>
+          <div class="grid2">
+            <button class="btn btn-soft" type="button" data-action="voice-toggle" id="voiceBtn" aria-pressed="true">语音提示</button>
+            <button class="btn btn-soft" type="button" data-action="layout-toggle" id="layoutBtn" aria-pressed="false">双栏识别</button>
+          </div>
+          <button class="btn btn-soft" type="button" data-action="rotate">这一页拍反了：旋转 90°</button>
+          <p class="hint">读屏模式会关闭纸伴自己的朗读，交给 VoiceOver 播报。</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <button class="panel-head" type="button" data-toggle="phone" aria-expanded="false">手机连接</button>
+        <div id="panel-phone" class="panel-body" hidden>
+          <p id="phoneStatus" class="hint" aria-live="polite">正在读取本机地址…</p>
+          <p class="url" id="phoneUrl">—</p>
+          <div id="qrBox" class="qr-box" hidden></div>
+          <div class="grid2">
+            <button class="btn btn-soft" type="button" data-action="copy-url">复制网址</button>
+            <button class="btn btn-soft" type="button" data-action="show-qr">显示二维码</button>
+          </div>
+          <a class="btn btn-soft" id="certLink" href="#" hidden>安装 HTTPS 证书</a>
+        </div>
+      </section>
+
+      <section class="panel">
+        <button class="panel-head" type="button" data-toggle="data" aria-expanded="false">统计与备份</button>
+        <div id="panel-data" class="panel-body" hidden>
+          <p id="statsText" class="hint">正在统计…</p>
+          <div class="grid2">
+            <button class="btn btn-soft" type="button" data-action="export">导出备份</button>
+            <button class="btn btn-soft" type="button" data-action="import">导入备份</button>
+          </div>
+          <input id="importInput" type="file" accept="application/json,.json" hidden>
+          <button class="btn btn-danger" type="button" data-action="clear">清除所有数据</button>
+        </div>
+      </section>
+
+      <p class="tip">书页照片只在本机或你自己的电脑上识别，不会上传到第三方。</p>
+    </main>
+  </section>
+
+  <!-- 自动扫描用的摄像头（不显示画面，只取帧） -->
+  <video id="cam" class="camera-hidden" playsinline muted autoplay></video>
+
+  <!-- 全局提示与对话框 -->
+  <div id="toast" class="toast" role="status" hidden><span id="toastText"></span></div>
+  <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
+
+  <dialog id="dialog" class="dialog" aria-labelledby="dialogTitle">
+    <div class="dialog-inner">
+      <h2 id="dialogTitle">确认</h2>
+      <div id="dialogBody" class="dialog-body"></div>
+      <div class="dialog-actions">
+        <button id="dialogCancel" class="btn btn-soft" type="button" value="cancel">取消</button>
+        <button id="dialogConfirm" class="btn btn-primary" type="button" value="confirm">确认</button>
+      </div>
+    </div>
+  </dialog>
+
+  <noscript><p class="tip">纸伴需要启用 JavaScript。</p></noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

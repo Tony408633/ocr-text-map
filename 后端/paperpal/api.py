@@ -917,6 +917,11 @@ def create_app(
         @app.get("/v2", include_in_schema=False)
         def _v2_redirect() -> RedirectResponse:
             return RedirectResponse(url="/v2/", status_code=307)
+
+        @app.get("/m", include_in_schema=False)
+        def _m_redirect() -> RedirectResponse:
+            """手机上输入 /m 就直接进简化版。"""
+            return RedirectResponse(url="/v2/", status_code=307)
     if config.OCR_STATIC_DIR.is_dir():
         app.mount(
             "/static",

@@ -420,6 +420,8 @@ def phone_payload(
         "secure_context": secure_context or mode == "tunnel",
         "lan_ip": lan_ip,
         "urls": urls,
+        "v2_url": primary.rstrip("/") + "/v2/",
+        "qr_svg_v2": qr_svg(primary.rstrip("/") + "/v2/", scale=5, border=1),
         "primary_url": primary,
         "qr_target": primary,
         "qr_svg": qr_svg(primary, scale=5, border=1),

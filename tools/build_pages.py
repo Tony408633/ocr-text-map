@@ -7,6 +7,8 @@ GitHub Pages 的项目站点在 https://<user>.github.io/<repo>/ 下，
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import shutil
 from pathlib import Path
 
@@ -197,6 +199,23 @@ border-radius:8px;padding:6px 10px;font-size:13px">知道了</button>
     index.write_text(text, encoding="utf-8")
 
 
+def build_v2_site() -> None:
+    """生成简化版的单文件页面，并放到 docs/v2/。"""
+    script = ROOT / "tools" / "build_v2.py"
+    if not script.is_file():
+        return
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        print("简化版构建失败：" + (result.stderr or result.stdout)[-400:])
+
+
 def main() -> None:
     copy_tree()
     rewrite_html()
@@ -206,6 +225,7 @@ def main() -> None:
     write_pages_extras()
     files = sum(1 for _ in DOCS.rglob("*") if _.is_file())
     print(f"docs/ 生成完成：{files} 个文件，{DOCS}")
+    build_v2_site()
 
 
 if __name__ == "__main__":
